@@ -6,7 +6,7 @@ import { AppHeader } from "@/components/AppHeader";
 import { LeadCard } from "@/components/LeadCard";
 import { LeadFormSheet } from "@/components/LeadFormSheet";
 import { QuickStatusMenu } from "@/components/QuickStatusMenu";
-import { Sidebar } from "@/components/Sidebar";
+
 import {
   useLeads,
   useCreateLead,
@@ -25,7 +25,7 @@ export default function ClosedLeadsPage() {
   const quickStatusMutation = useQuickUpdateStatus();
   const deleteMutation = useDeleteLead();
 
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+
   const [formSheetOpen, setFormSheetOpen] = useState(false);
   const [leadToEdit, setLeadToEdit] = useState<Lead | null>(null);
   const [quickStatusLead, setQuickStatusLead] = useState<Lead | null>(null);
@@ -38,7 +38,7 @@ export default function ClosedLeadsPage() {
   );
 
   const notInterestedLeads = useMemo(
-    () => leads.filter((l) => l.status === "Not interested"),
+    () => leads.filter((l) => l.status === "Not Interested"),
     [leads]
   );
 
@@ -56,7 +56,7 @@ export default function ClosedLeadsPage() {
           setLeadToEdit(null);
           setFormSheetOpen(true);
         }}
-        onOpenSidebar={() => setSidebarOpen(true)}
+
         showSummary={false}
       />
 
@@ -108,7 +108,7 @@ export default function ClosedLeadsPage() {
         ) : (
           displayedLeads.map((lead) => (
             <LeadCard
-              key={lead.phone}
+              key={lead._id || lead.phone}
               lead={lead}
               onEdit={(l) => {
                 setLeadToEdit(l);
@@ -120,12 +120,7 @@ export default function ClosedLeadsPage() {
         )}
       </main>
 
-      {/* SIDEBAR DRAWER */}
-      <Sidebar
-        isOpen={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-        leads={leads}
-      />
+
 
       <LeadFormSheet
         isOpen={formSheetOpen}
@@ -133,7 +128,7 @@ export default function ClosedLeadsPage() {
         leadToEdit={leadToEdit}
         onSubmit={async (data, orig) => {
           if (orig) {
-            await updateMutation.mutateAsync({ phone: orig, updatedFields: data });
+            await updateMutation.mutateAsync({ id: orig, updatedFields: data });
           } else {
             await createMutation.mutateAsync(data);
           }
@@ -148,7 +143,7 @@ export default function ClosedLeadsPage() {
         lead={quickStatusLead}
         onClose={() => setQuickStatusLead(null)}
         onSelectStatus={(lead, newStatus) => {
-          quickStatusMutation.mutate({ phone: lead.phone, newStatus });
+          quickStatusMutation.mutate({ id: lead._id || "", newStatus });
         }}
       />
     </PhoneFrame>

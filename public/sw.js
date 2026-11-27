@@ -1,4 +1,4 @@
-const CACHE_NAME = "eldroplus-leads-v1";
+const CACHE_NAME = "eldroplus-leads-v2";
 const STATIC_ASSETS = [
   "/",
   "/manifest.json",
@@ -31,10 +31,8 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
-  const url = new URL(event.request.url);
-
-  // Do not cache API mutations or external Apps Script calls in SW (handled by React Query)
-  if (event.request.method !== "GET" || url.origin.includes("script.google.com")) {
+  // Do not cache API mutations (handled by React Query).
+  if (event.request.method !== "GET") {
     return;
   }
 

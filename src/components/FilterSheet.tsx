@@ -2,7 +2,6 @@
 
 import React from "react";
 import { FilterOptions, SortOption } from "@/lib/types";
-import { STATUS_LIST, STATUS_CONFIG } from "@/lib/statuses";
 import { X, RotateCcw } from "lucide-react";
 
 interface FilterSheetProps {

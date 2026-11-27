@@ -1,190 +1,376 @@
 "use client";
 
-import React from "react";
-import { Lead } from "@/lib/types";
-import { STATUS_CONFIG } from "@/lib/statuses";
+import React, { useState, useEffect } from "react";
+import { Lead, LeadStatus, LeadType } from "@/lib/types";
+import { STATUS_CONFIG, STATUS_LIST } from "@/lib/statuses";
 import { formatPhoneDisplay, getTelUrl, getWhatsAppUrl } from "@/lib/phone";
-import { format, parseISO, isValid } from "date-fns";
+import { format, parseISO, isValid, addDays } from "date-fns";
+import { useUpdateLead } from "@/hooks/useLeads";
+import {
+  Phone as PhoneIcon,
+  MessageCircle,
+  Calendar,
+  CheckCircle,
+  Clock,
+  Pencil,
+  ChevronDown,
+  Tag,
+  Flame,
+} from "lucide-react";
+import { toast } from "sonner";
 
 interface LeadCardProps {
   lead: Lead;
   onEdit: (lead: Lead) => void;
-  onStatusClick: (lead: Lead) => void;
+  onStatusClick?: (lead: Lead) => void;
 }
 
 function formatDate(dateStr?: string): string {
-  if (!dateStr) return "-";
+  if (!dateStr) return "None";
   try {
-    const trimmed = dateStr.trim();
-    if (!trimmed) return "-";
-    const parsed = parseISO(trimmed);
-    if (isValid(parsed)) {
-      return format(parsed, "MMM d, yyyy");
-    }
-    return trimmed;
+    const parsed = parseISO(dateStr.trim());
+    return isValid(parsed) ? format(parsed, "MMM d, yyyy") : dateStr;
   } catch {
     return dateStr;
   }
 }
 
-function isOverdue(dateStr?: string, todayStr?: string): boolean {
-  if (!dateStr || !todayStr) return false;
-  return dateStr < todayStr;
-}
+export function LeadCard({ lead, onEdit }: LeadCardProps) {
+  const updateMutation = useUpdateLead();
+  const [today, setToday] = useState("");
+  const [showStatusPicker, setShowStatusPicker] = useState(false);
+  const [isEditingNote, setIsEditingNote] = useState(false);
+  const [noteText, setNoteText] = useState(lead.notes || "");
+  const [showDatePicker, setShowDatePicker] = useState(false);
+  const [customDate, setCustomDate] = useState("");
 
-function isToday(dateStr?: string, todayStr?: string): boolean {
-  if (!dateStr || !todayStr) return false;
-  return dateStr === todayStr;
-}
-
-export function LeadCard({ lead, onEdit, onStatusClick }: LeadCardProps) {
-  const [todayStr, setTodayStr] = React.useState("");
-
-  React.useEffect(() => {
-    setTodayStr(new Date().toISOString().split("T")[0]);
+  useEffect(() => {
+    setToday(
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date())
+    );
   }, []);
 
-  const statusMeta = STATUS_CONFIG[lead.status] || STATUS_CONFIG["new lead"];
-  const formattedPhone = formatPhoneDisplay(lead.phone);
-  const telUrl = getTelUrl(lead.phone);
-  const waUrl = getWhatsAppUrl(lead.phone);
+  const leadId = lead._id || lead.phone;
+  const statusMeta = STATUS_CONFIG[lead.status] || STATUS_CONFIG.None;
+  const phone = formatPhoneDisplay(lead.phone);
+  const tel = getTelUrl(lead.phone);
+  const whatsApp = getWhatsAppUrl(lead.phone);
+  const overdue = Boolean(lead.nextFollowUp && today && lead.nextFollowUp < today);
+  const dueToday = Boolean(lead.nextFollowUp && today && lead.nextFollowUp === today);
 
-  const hasName = Boolean(lead.name && lead.name.trim().length > 0);
-  const displayName = hasName ? lead.name : formattedPhone;
+  // Quick Status change
+  function handleStatusSelect(newStatus: LeadStatus) {
+    setShowStatusPicker(false);
+    if (newStatus === lead.status) return;
+    updateMutation.mutate({
+      id: leadId,
+      updatedFields: { status: newStatus },
+    });
+  }
 
-  const overdue = isOverdue(lead.nextFollowUp, todayStr);
-  const dueToday = isToday(lead.nextFollowUp, todayStr);
+  // Quick Lead Type cycle: Hot -> Warm -> Cold -> Hot
+  function handleCycleLeadType() {
+    const order: LeadType[] = ["Hot", "Warm", "Cold"];
+    const currentIndex = order.indexOf(lead.leadType);
+    const nextType = order[(currentIndex + 1) % order.length];
+    updateMutation.mutate({
+      id: leadId,
+      updatedFields: { leadType: nextType },
+    });
+  }
+
+  // Quick Follow-up: Reschedule to tomorrow
+  function handleFollowUpTomorrow() {
+    const tomorrow = format(addDays(new Date(), 1), "yyyy-MM-dd");
+    updateMutation.mutate({
+      id: leadId,
+      updatedFields: { nextFollowUp: tomorrow, status: lead.status === "None" ? "Callback" : lead.status },
+    });
+  }
+
+  // Quick Follow-up: Mark Completed / Clear
+  function handleClearFollowUp() {
+    updateMutation.mutate({
+      id: leadId,
+      updatedFields: { nextFollowUp: "" },
+    });
+  }
+
+  // Quick Follow-up: Custom date
+  function handleSaveCustomDate() {
+    if (!customDate) return;
+    setShowDatePicker(false);
+    updateMutation.mutate({
+      id: leadId,
+      updatedFields: { nextFollowUp: customDate, status: lead.status === "None" ? "Callback" : lead.status },
+    });
+  }
+
+  // Quick Note save
+  function handleSaveNote() {
+    setIsEditingNote(false);
+    if (noteText.trim() === (lead.notes || "").trim()) return;
+    updateMutation.mutate({
+      id: leadId,
+      updatedFields: { notes: noteText.trim() },
+    });
+  }
 
   return (
-    <article className="mb-[11px] p-[14px] bg-white border border-[#e5e7ec] rounded-[17px] shadow-[0_3px_12px_rgba(20,30,50,0.045)] transition hover:shadow-[0_5px_16px_rgba(20,30,50,0.08)]">
-      {/* HEADER */}
-      <div className="flex items-start justify-between gap-[10px]">
+    <article className="mb-2.5 rounded-2xl border border-[#e5e7ec] bg-white p-3.5 shadow-[0_2px_10px_rgba(20,30,50,0.04)] transition hover:shadow-md relative">
+      {/* 1. TOP HEADER: Name, Phone, and Status Badge */}
+      <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-[7px] flex-wrap">
-            <h2 className="text-[16px] font-[750] text-[#172033] tracking-tight leading-snug">
-              {displayName}
+          <div className="flex items-center gap-2">
+            <h2 className="truncate text-[15.5px] font-[750] text-[#172033]">
+              {lead.name?.trim() || "Unnamed Lead"}
             </h2>
-            {!hasName && (
-              <span className="text-[10px] text-amber-700 font-medium bg-amber-50 px-1.5 py-0.5 rounded-sm">
-                No Name
-              </span>
-            )}
             <button
               onClick={() => onEdit(lead)}
-              className="py-[2px] px-[4px] bg-transparent border-0 text-[#3168d5] text-[10px] font-[650] hover:underline cursor-pointer transition active:scale-95"
+              className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 hover:underline flex items-center gap-0.5"
             >
-              ✎ Edit
+              <Pencil className="w-3 h-3" />
+              <span>Edit</span>
             </button>
           </div>
 
-          <div className="mt-[3px] text-[#7d8593] text-[11px]">
-            {lead.age ? `${lead.age} years · ` : ""}
-            {lead.assigned ? (
-              <>
-                Assigned to <b className="text-[#3b4352]">{lead.assigned}</b>
-              </>
-            ) : (
-              <span className="text-[#8c94a2] font-medium">Unassigned</span>
-            )}
-          </div>
-        </div>
-
-        {/* CLICKABLE STATUS BADGE */}
-        <button
-          onClick={() => onStatusClick(lead)}
-          title="Click to update status"
-          className={`shrink-0 py-[6px] px-[9px] rounded-full text-[10px] font-[700] border cursor-pointer transition active:scale-95 flex items-center gap-1 ${statusMeta.badgeBg} ${statusMeta.badgeText} ${statusMeta.border}`}
-        >
-          <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.indicator}`} />
-          {statusMeta.label}
-        </button>
-      </div>
-
-      {/* DETAILS GRID */}
-      <div className="grid grid-cols-2 gap-x-[10px] gap-y-[11px] mt-[13px] pt-[12px] border-t border-[#edf0f3]">
-        <div className="detail">
-          <label className="block mb-[3px] text-[#9299a5] text-[9px] font-[500] uppercase tracking-[0.45px]">
-            Phone
-          </label>
-          <a
-            href={telUrl}
-            className="text-[11.5px] font-[600] text-[#3168d5] hover:underline block truncate"
-          >
-            {formattedPhone}
-          </a>
-        </div>
-
-        <div className="detail">
-          <label className="block mb-[3px] text-[#9299a5] text-[9px] font-[500] uppercase tracking-[0.45px]">
-            Lead Date
-          </label>
-          <div className="text-[11.5px] font-[600] text-[#303847] truncate">
-            {formatDate(lead.leadDate)}
-          </div>
-        </div>
-
-        <div className="detail">
-          <label className="block mb-[3px] text-[#9299a5] text-[9px] font-[500] uppercase tracking-[0.45px] flex items-center justify-between">
-            <span>Next Follow-up</span>
-            {overdue && (
-              <span className="text-[8px] font-bold text-red-600 bg-red-50 px-1 rounded-xs">
-                Overdue
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12px] text-slate-600 font-medium">
+            <a href={tel} className="font-bold text-blue-700 hover:underline">
+              {phone}
+            </a>
+            {lead.age && <span className="text-slate-400">· {lead.age} yrs</span>}
+            {lead.listName && (
+              <span className="text-[10.5px] px-2 py-0.2 rounded-md bg-slate-100 text-slate-600 font-semibold">
+                {lead.listName}
               </span>
             )}
-            {dueToday && (
-              <span className="text-[8px] font-bold text-amber-600 bg-amber-50 px-1 rounded-xs">
-                Today
-              </span>
-            )}
-          </label>
-          <div
-            className={`text-[11.5px] font-[600] truncate ${
-              overdue
-                ? "text-red-600 font-bold"
-                : dueToday
-                ? "text-amber-700 font-bold"
-                : lead.nextFollowUp
-                ? "text-[#c66a13]"
-                : "text-[#8a929e]"
-            }`}
-          >
-            {formatDate(lead.nextFollowUp)}
           </div>
         </div>
 
-        <div className="detail">
-          <label className="block mb-[3px] text-[#9299a5] text-[9px] font-[500] uppercase tracking-[0.45px]">
-            Assigned
-          </label>
-          <div className="text-[11.5px] font-[600] text-[#303847] truncate">
-            {lead.assigned || "-"}
-          </div>
+        {/* Status Badge with quick-toggle dropdown */}
+        <div className="relative shrink-0">
+          <button
+            onClick={() => setShowStatusPicker(!showStatusPicker)}
+            title="Click to quickly change status"
+            className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold shadow-2xs transition active:scale-95 cursor-pointer ${statusMeta.badgeBg} ${statusMeta.badgeText} ${statusMeta.border}`}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.indicator}`} />
+            <span>{statusMeta.label}</span>
+            <ChevronDown className="w-3 h-3 opacity-70" />
+          </button>
         </div>
       </div>
 
-      {/* NOTES BLOCK */}
-      {lead.notes && lead.notes.trim().length > 0 && (
-        <div className="mt-[12px] p-[9px_10px] bg-[#f7f8fa] rounded-[10px] text-[#606978] text-[11px] leading-relaxed break-words whitespace-pre-line border border-[#edf0f4]">
-          <strong className="text-[#353d4a]">Note:</strong> {lead.notes}
+      {/* Quick Status Dropdown Row if toggled */}
+      {showStatusPicker && (
+        <div className="mt-2.5 p-2 bg-[#f8fafc] rounded-xl border border-slate-200 animate-slide-up">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+            Quick Status Update:
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {STATUS_LIST.map((s) => {
+              const meta = STATUS_CONFIG[s];
+              const isSelected = lead.status === s;
+              return (
+                <button
+                  key={s}
+                  onClick={() => handleStatusSelect(s)}
+                  className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition active:scale-95 cursor-pointer ${
+                    isSelected
+                      ? `${meta.badgeBg} ${meta.badgeText} border-current ring-1 ring-current`
+                      : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  {meta.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
-      {/* ACTIONS */}
-      <div className="flex gap-[7px] mt-[11px]">
-        <a
-          href={telUrl}
-          className="flex-1 h-[34px] flex items-center justify-center bg-white hover:bg-[#fafbfc] border border-[#e0e4ea] hover:border-[#ccd2dc] rounded-[9px] text-[#4c5564] text-[10px] font-[650] transition active:scale-95 shadow-2xs no-underline"
+      {/* 2. TAGS: LeadType, Payment, Assigned User */}
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <button
+          onClick={handleCycleLeadType}
+          title="Click to toggle Hot/Warm/Cold"
+          className={`flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold border transition active:scale-90 cursor-pointer ${
+            lead.leadType === "Hot"
+              ? "bg-red-50 text-red-700 border-red-200 hover:bg-red-100"
+              : lead.leadType === "Warm"
+              ? "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"
+              : "bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100"
+          }`}
         >
-          ☎ Call
+          <Flame className="w-3 h-3" />
+          <span>{lead.leadType}</span>
+        </button>
+
+        {lead.payment && lead.payment !== "None" && (
+          <span className="rounded-full bg-indigo-50 border border-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+            Payment: {lead.payment}
+          </span>
+        )}
+
+        {lead.assigned && (
+          <span className="text-[10px] text-slate-500 font-medium ml-auto">
+            Assigned: <b>{lead.assigned}</b>
+          </span>
+        )}
+      </div>
+
+      {/* 3. QUICK FOLLOW-UP BAR */}
+      <div className="mt-2 rounded-xl bg-[#f8fafc] border border-slate-100 p-2 text-xs">
+        <div className="flex items-center justify-between gap-1">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Clock className={`w-3.5 h-3.5 ${overdue ? "text-red-500" : dueToday ? "text-amber-500" : "text-slate-400"}`} />
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Follow-up:
+            </span>
+            <span
+              className={`text-[11px] font-bold truncate ${
+                overdue
+                  ? "text-red-600 font-extrabold"
+                  : dueToday
+                  ? "text-amber-600 font-extrabold"
+                  : lead.nextFollowUp
+                  ? "text-slate-700"
+                  : "text-slate-400"
+              }`}
+            >
+              {lead.nextFollowUp ? formatDate(lead.nextFollowUp) : "None scheduled"}
+              {overdue ? " (Overdue)" : dueToday ? " (Today)" : ""}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {lead.nextFollowUp ? (
+              <>
+                <button
+                  onClick={handleClearFollowUp}
+                  title="Mark follow-up completed"
+                  className="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-[10px] font-bold border border-emerald-200 flex items-center gap-0.5"
+                >
+                  <CheckCircle className="w-3 h-3" />
+                  <span>Done</span>
+                </button>
+                <button
+                  onClick={handleFollowUpTomorrow}
+                  title="Postpone to tomorrow"
+                  className="px-1.5 py-0.5 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 text-[10px] font-semibold"
+                >
+                  +1d
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={handleFollowUpTomorrow}
+                className="px-2 py-0.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-[10px] font-bold border border-blue-200"
+              >
+                + Tomorrow
+              </button>
+            )}
+            <button
+              onClick={() => setShowDatePicker(!showDatePicker)}
+              className="p-1 rounded-lg text-slate-500 hover:bg-slate-200"
+              title="Pick follow-up date"
+            >
+              <Calendar className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+
+        {showDatePicker && (
+          <div className="mt-2 pt-2 border-t border-slate-200 flex items-center gap-2">
+            <input
+              type="date"
+              value={customDate || lead.nextFollowUp || ""}
+              onChange={(e) => setCustomDate(e.target.value)}
+              className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs flex-1"
+            />
+            <button
+              onClick={handleSaveCustomDate}
+              className="px-2.5 py-1 bg-blue-600 text-white rounded-lg text-xs font-semibold"
+            >
+              Save
+            </button>
+            <button
+              onClick={() => setShowDatePicker(false)}
+              className="p-1 text-slate-400 hover:text-slate-600"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 4. NOTES PREVIEW & QUICK EDIT */}
+      <div className="mt-2">
+        {isEditingNote ? (
+          <div className="space-y-1.5">
+            <textarea
+              value={noteText}
+              onChange={(e) => setNoteText(e.target.value)}
+              placeholder="Add notes..."
+              rows={2}
+              className="w-full p-2 bg-[#f8fafc] border border-blue-300 rounded-xl text-xs outline-none focus:bg-white resize-none"
+              autoFocus
+            />
+            <div className="flex justify-end gap-1.5">
+              <button
+                onClick={() => setIsEditingNote(false)}
+                className="px-2.5 py-1 text-[11px] text-slate-500 rounded-lg hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSaveNote}
+                className="px-3 py-1 text-[11px] font-bold bg-[#172033] text-white rounded-lg"
+              >
+                Save Note
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div
+            onClick={() => {
+              setNoteText(lead.notes || "");
+              setIsEditingNote(true);
+            }}
+            title="Click to edit note"
+            className="group flex items-start justify-between p-2 rounded-xl bg-slate-50/70 hover:bg-slate-100/70 border border-transparent hover:border-slate-200 cursor-pointer transition text-left"
+          >
+            <p className="text-[11px] text-slate-600 line-clamp-2 italic">
+              {lead.notes?.trim() ? `"${lead.notes}"` : <span className="text-slate-400 not-italic">+ Add a quick note...</span>}
+            </p>
+            <Pencil className="w-3 h-3 text-slate-300 group-hover:text-slate-600 shrink-0 ml-1.5 mt-0.5 transition" />
+          </div>
+        )}
+      </div>
+
+      {/* 5. ACTION BUTTONS: Call & WhatsApp */}
+      <div className="mt-2.5 flex gap-2">
+        <a
+          href={tel}
+          className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-white border border-[#d6dae1] hover:bg-slate-50 active:scale-98 text-[12px] font-bold text-[#172033] shadow-2xs transition"
+        >
+          <PhoneIcon className="w-3.5 h-3.5 text-blue-600 fill-blue-600" />
+          <span>Call</span>
         </a>
 
         <a
-          href={waUrl}
+          href={whatsApp}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex-1 h-[34px] flex items-center justify-center bg-[#172033] hover:bg-[#252f44] border border-[#172033] rounded-[9px] text-white text-[10px] font-[650] transition active:scale-95 shadow-2xs no-underline"
+          className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] active:scale-98 text-[12px] font-bold text-white shadow-2xs transition"
         >
-          WhatsApp
+          <MessageCircle className="w-3.5 h-3.5 fill-white" />
+          <span>WhatsApp</span>
         </a>
       </div>
     </article>

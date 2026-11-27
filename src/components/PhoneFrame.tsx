@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { Maximize2, Minimize2 } from "lucide-react";
+import { BottomNav } from "@/components/BottomNav";
 
 interface PhoneFrameProps {
   children: React.ReactNode;
@@ -53,7 +54,10 @@ export function PhoneFrame({ children }: PhoneFrameProps) {
 
         {/* Inner App Container with proper height constraint */}
         <div className="h-full w-full flex flex-col overflow-hidden relative">
-          {children}
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
+            {children}
+          </div>
+          <BottomNav />
         </div>
       </div>
     </div>

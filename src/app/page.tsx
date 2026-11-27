@@ -1,40 +1,83 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import { PhoneFrame } from "@/components/PhoneFrame";
 import { AppHeader } from "@/components/AppHeader";
 import { Toolbar } from "@/components/Toolbar";
 import { LeadCard } from "@/components/LeadCard";
-import { STATUS_CONFIG } from "@/lib/statuses";
+import { STATUS_CONFIG, STATUS_LIST } from "@/lib/statuses";
 import { LeadFormSheet } from "@/components/LeadFormSheet";
-import { QuickStatusMenu } from "@/components/QuickStatusMenu";
 import { FilterSheet } from "@/components/FilterSheet";
-import { Sidebar } from "@/components/Sidebar";
+import { ListManagerModal } from "@/components/ListManagerModal";
 import {
   useLeads,
   useCreateLead,
   useUpdateLead,
-  useQuickUpdateStatus,
   useDeleteLead,
 } from "@/hooks/useLeads";
-import { Lead, LeadStatus, FilterOptions } from "@/lib/types";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { getLists } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { Lead, LeadStatus, FilterOptions, WorkspaceList } from "@/lib/types";
 import { extractDigits } from "@/lib/phone";
-import { AlertCircle, Inbox } from "lucide-react";
+import {
+  AlertCircle,
+  Inbox,
+  Clock,
+  AlertTriangle,
+  CalendarCheck,
+  FolderPlus,
+  Sliders,
+  CheckCircle2,
+} from "lucide-react";
 
-export default function LeadsPage() {
-  const { data: leads = [], isLoading, isError, error, refetch, isFetching } = useLeads();
+function LeadsContent() {
+  const searchParams = useSearchParams();
+  const initialList = searchParams.get("list") || "";
+
+  const { selectedWorkspaceId } = useWorkspace();
+  const [selectedListId, setSelectedListId] = useState(initialList);
+  const [listManagerOpen, setListManagerOpen] = useState(false);
+
+  // Fetch lists for current workspace
+  const { data: lists = [] as WorkspaceList[] } = useQuery({
+    queryKey: ["lists", selectedWorkspaceId],
+    queryFn: () => getLists(selectedWorkspaceId),
+    enabled: Boolean(selectedWorkspaceId),
+  });
+
+  // Fetch leads (optionally scoped to selectedListId)
+  const {
+    data: leads = [],
+    isLoading,
+    isError,
+    error,
+    refetch,
+    isFetching,
+  } = useLeads(selectedListId || undefined);
 
   const createMutation = useCreateLead();
   const updateMutation = useUpdateLead();
-  const quickStatusMutation = useQuickUpdateStatus();
   const deleteMutation = useDeleteLead();
 
-  // Sidebar Drawer State
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Date for follow-up calculations
+  const [today, setToday] = useState("");
+  useEffect(() => {
+    setToday(
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date())
+    );
+  }, []);
 
-  // Search & Filter State
+  // Search, Status & Filter State
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedStatus, setSelectedStatus] = useState<LeadStatus | "all">("all");
+  const [followUpFilter, setFollowUpFilter] = useState<"all" | "today" | "overdue">("all");
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [filters, setFilters] = useState<FilterOptions>({
     search: "",
@@ -48,10 +91,37 @@ export default function LeadsPage() {
   const [formSheetOpen, setFormSheetOpen] = useState(false);
   const [leadToEdit, setLeadToEdit] = useState<Lead | null>(null);
 
-  // Quick Status Menu State
-  const [quickStatusLead, setQuickStatusLead] = useState<Lead | null>(null);
+  // Follow-up calculations
+  const dueTodayLeads = useMemo(
+    () =>
+      today
+        ? leads.filter(
+            (l) =>
+              l.nextFollowUp === today &&
+              l.status !== "Interested" &&
+              l.status !== "Not Interested"
+          )
+        : [],
+    [leads, today]
+  );
 
-  // Get unique assignees for filter
+  const overdueLeads = useMemo(
+    () =>
+      today
+        ? leads.filter(
+            (l) =>
+              l.nextFollowUp &&
+              l.nextFollowUp < today &&
+              l.status !== "Interested" &&
+              l.status !== "Not Interested"
+          )
+        : [],
+    [leads, today]
+  );
+
+  const totalCurrentFollowUps = dueTodayLeads.length + overdueLeads.length;
+
+  // Unique assignees for filter
   const uniqueAssignees = useMemo(() => {
     const set = new Set<string>();
     leads.forEach((l) => {
@@ -64,7 +134,14 @@ export default function LeadsPage() {
   const filteredLeads = useMemo(() => {
     return leads
       .filter((lead) => {
-        // Status pill / sidebar selection filter
+        // Quick Follow-up filter toggle
+        if (followUpFilter === "today") {
+          if (lead.nextFollowUp !== today) return false;
+        } else if (followUpFilter === "overdue") {
+          if (!lead.nextFollowUp || lead.nextFollowUp >= today) return false;
+        }
+
+        // Status pill filter
         if (selectedStatus !== "all" && lead.status !== selectedStatus) {
           return false;
         }
@@ -79,7 +156,7 @@ export default function LeadsPage() {
           return false;
         }
 
-        // Search query (matches name or phone digits or notes)
+        // Search query
         if (searchQuery.trim()) {
           const query = searchQuery.trim().toLowerCase();
           const queryDigits = extractDigits(query);
@@ -113,7 +190,7 @@ export default function LeadsPage() {
         }
         return 0;
       });
-  }, [leads, selectedStatus, filters, searchQuery]);
+  }, [leads, selectedStatus, followUpFilter, today, filters, searchQuery]);
 
   const hasActiveFilters =
     filters.assigned !== "all" ||
@@ -130,47 +207,147 @@ export default function LeadsPage() {
     setFormSheetOpen(true);
   };
 
-  const handleStatusClick = (lead: Lead) => {
-    setQuickStatusLead(lead);
-  };
-
-  const handleFormSubmit = async (leadData: Partial<Lead>, originalPhone?: string) => {
-    if (originalPhone) {
+  const handleFormSubmit = async (leadData: Partial<Lead>, leadId?: string) => {
+    if (leadId) {
       await updateMutation.mutateAsync({
-        phone: originalPhone,
+        id: leadId,
         updatedFields: leadData,
       });
     } else {
-      await createMutation.mutateAsync(leadData);
+      await createMutation.mutateAsync({
+        ...leadData,
+        listId: leadData.listId || selectedListId || undefined,
+      });
     }
   };
 
-  const handleDelete = async (phone: string) => {
-    await deleteMutation.mutateAsync(phone);
+  const handleDelete = async (id: string) => {
+    await deleteMutation.mutateAsync(id);
   };
 
-  const handleQuickStatusChange = (lead: Lead, newStatus: LeadStatus) => {
-    quickStatusMutation.mutate({
-      phone: lead.phone,
-      newStatus,
-    });
-  };
+  const activeListName = lists.find((l) => l._id === selectedListId)?.name;
 
   return (
-    <PhoneFrame>
-      {/* 1. HEADER WITH HAMBURGER MENU */}
+    <>
+      {/* 1. APP HEADER */}
       <AppHeader
         title="Leads"
-        subtitle="Manage and follow up with your leads"
-        leads={leads}
+        subtitle={activeListName ? `List: ${activeListName}` : `${leads.length} leads in workspace`}
         isLoading={isFetching}
         onRefresh={() => refetch()}
         onOpenAdd={handleOpenAdd}
-        onOpenSidebar={() => setSidebarOpen(true)}
-        showSummary={true}
       />
 
-      {/* 2. SEARCH & FILTER TOOLBAR */}
+      {/* 2. LIST SELECTION & MANAGEMENT BAR */}
+      <div className="bg-white border-b border-[#eceef2] px-3 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+        <button
+          onClick={() => setSelectedListId("")}
+          className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold transition cursor-pointer ${
+            !selectedListId
+              ? "bg-[#172033] text-white shadow-2xs"
+              : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+          }`}
+        >
+          All Lists ({lists.reduce((acc, l) => acc + (l.leadCount || 0), 0) || leads.length})
+        </button>
+
+        {lists.map((l) => {
+          const isSelected = selectedListId === l._id;
+          return (
+            <button
+              key={l._id}
+              onClick={() => setSelectedListId(l._id)}
+              className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                isSelected
+                  ? "bg-[#172033] text-white shadow-2xs"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              <span>{l.name}</span>
+              <span
+                className={`text-[9.5px] px-1.5 py-0.2 rounded-full font-bold ${
+                  isSelected ? "bg-white/20 text-white" : "bg-slate-200/80 text-slate-700"
+                }`}
+              >
+                {l.leadCount}
+              </span>
+            </button>
+          );
+        })}
+
+        <button
+          onClick={() => setListManagerOpen(true)}
+          title="Manage Lists"
+          className="shrink-0 rounded-full px-2.5 py-1.5 text-[11px] font-bold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200/80 transition flex items-center gap-1 cursor-pointer"
+        >
+          <Sliders className="w-3 h-3" />
+          <span>Manage Lists</span>
+        </button>
+      </div>
+
+      {/* 3. CURRENT FOLLOW-UPS ONLY (Focused KPI widget) */}
+      <section className="bg-gradient-to-r from-amber-50/70 via-orange-50/40 to-slate-50 border-b border-[#eceef2] px-3.5 py-2.5 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-amber-500/10 text-amber-700 grid place-items-center shrink-0">
+              <Clock className="w-4 h-4 stroke-[2.2]" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[12px] font-[750] text-[#172033]">
+                  Current Follow-ups
+                </span>
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-extrabold bg-amber-500 text-white">
+                  {totalCurrentFollowUps}
+                </span>
+              </div>
+              <p className="text-[10px] text-slate-500 truncate">
+                {dueTodayLeads.length} due today · {overdueLeads.length} overdue
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              onClick={() =>
+                setFollowUpFilter(followUpFilter === "today" ? "all" : "today")
+              }
+              className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold border transition active:scale-95 cursor-pointer ${
+                followUpFilter === "today"
+                  ? "bg-amber-600 text-white border-amber-600 shadow-2xs"
+                  : "bg-white text-amber-800 border-amber-200 hover:bg-amber-50"
+              }`}
+            >
+              Today ({dueTodayLeads.length})
+            </button>
+
+            <button
+              onClick={() =>
+                setFollowUpFilter(followUpFilter === "overdue" ? "all" : "overdue")
+              }
+              className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold border transition active:scale-95 cursor-pointer ${
+                followUpFilter === "overdue"
+                  ? "bg-red-600 text-white border-red-600 shadow-2xs"
+                  : "bg-white text-red-700 border-red-200 hover:bg-red-50"
+              }`}
+            >
+              Overdue ({overdueLeads.length})
+            </button>
+
+            {followUpFilter !== "all" && (
+              <button
+                onClick={() => setFollowUpFilter("all")}
+                className="p-1 text-slate-400 hover:text-slate-700 text-xs font-bold"
+                title="Clear follow-up filter"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* 4. SEARCH & FILTER TOOLBAR */}
       <Toolbar
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
@@ -178,57 +355,34 @@ export default function LeadsPage() {
         hasActiveFilters={hasActiveFilters}
       />
 
-      {/* 3. CURRENT STATUS LABEL */}
-      <div className="flex items-center justify-between px-[15px] py-2 bg-[#f7f8fa] border-b border-[#eceef2] shrink-0">
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] text-[#7a8291] font-medium">Status:</span>
-          {selectedStatus === "all" ? (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-[700] bg-[#172033] text-white shadow-2xs">
-              <span className="w-1.5 h-1.5 rounded-full bg-white" />
-              All Leads
-              <span className="text-[9.5px] font-bold opacity-80">({leads.length})</span>
-            </span>
-          ) : (
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-[700] border ${STATUS_CONFIG[selectedStatus].badgeBg} ${STATUS_CONFIG[selectedStatus].badgeText} ${STATUS_CONFIG[selectedStatus].border} shadow-2xs`}
+      {/* 5. STATUS HORIZONTAL CHIPS */}
+      <div className="flex gap-1.5 overflow-x-auto bg-white px-3 py-2 no-scrollbar border-b border-[#eceef2] shrink-0">
+        {(["all", ...STATUS_LIST] as const).map((status) => {
+          const isSelected = selectedStatus === status;
+          return (
+            <button
+              key={status}
+              onClick={() => setSelectedStatus(status)}
+              className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
+                isSelected
+                  ? "bg-[#172033] text-white shadow-2xs"
+                  : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              }`}
             >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${STATUS_CONFIG[selectedStatus].indicator}`}
-              />
-              {STATUS_CONFIG[selectedStatus].label}
-              <span className="text-[9.5px] font-bold opacity-80">
-                ({filteredLeads.length})
-              </span>
-            </span>
-          )}
-        </div>
-
-        {selectedStatus !== "all" ? (
-          <button
-            onClick={() => setSelectedStatus("all")}
-            className="text-[11px] text-[#5e6675] hover:text-[#172033] font-semibold hover:underline cursor-pointer flex items-center gap-1"
-          >
-            <span>Show All</span>
-            <span className="text-[12px]">✕</span>
-          </button>
-        ) : (
-          <button
-            onClick={() => setSidebarOpen(true)}
-            className="text-[11px] text-blue-600 hover:text-blue-800 font-semibold hover:underline cursor-pointer"
-          >
-            Filter in Menu
-          </button>
-        )}
+              {status === "all" ? "All Status" : STATUS_CONFIG[status].label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* 4. MAIN LEADS LIST (Full height without bottom bar) */}
-      <main className="flex-1 overflow-y-auto px-[12px] pt-[7px] pb-6 pb-safe smooth-scroll">
+      {/* 6. MAIN LEADS LIST */}
+      <main className="flex-1 overflow-y-auto px-[12px] pt-[8px] pb-6 smooth-scroll">
         {isLoading && leads.length === 0 ? (
           <div className="space-y-3 pt-2">
             {[1, 2, 3].map((i) => (
               <div
                 key={i}
-                className="p-4 bg-white border border-[#e5e7ec] rounded-[17px] animate-pulse space-y-3"
+                className="p-4 bg-white border border-[#e5e7ec] rounded-[18px] animate-pulse space-y-3"
               >
                 <div className="flex justify-between items-center">
                   <div className="h-4 bg-gray-200 rounded-sm w-1/3" />
@@ -247,11 +401,11 @@ export default function LeadsPage() {
             <AlertCircle className="w-8 h-8 text-red-500 mx-auto mb-2" />
             <h3 className="text-[14px] font-bold text-red-800">Unable to load leads</h3>
             <p className="text-[12px] text-red-600 mt-1 max-w-xs mx-auto">
-              {(error as any)?.message || "Check your internet connection or API deployment"}
+              {(error instanceof Error ? error.message : null) || "Check database connection"}
             </p>
             <button
               onClick={() => refetch()}
-              className="mt-3 px-4 py-1.5 bg-red-600 text-white rounded-full text-[12px] font-bold shadow-xs transition active:scale-95"
+              className="mt-3 px-4 py-1.5 bg-red-600 text-white rounded-full text-[12px] font-bold shadow-xs transition active:scale-95 cursor-pointer"
             >
               Retry
             </button>
@@ -261,15 +415,16 @@ export default function LeadsPage() {
             <Inbox className="w-10 h-10 text-[#9aa2af] mx-auto mb-2 stroke-[1.5]" />
             <p className="text-[14px] font-[650] text-[#4b5565]">No leads found</p>
             <p className="text-[11px] text-[#828c9b] mt-1">
-              {searchQuery || selectedStatus !== "all" || hasActiveFilters
-                ? "Try clearing filters or search query"
+              {searchQuery || selectedStatus !== "all" || followUpFilter !== "all" || hasActiveFilters
+                ? "Try clearing active filters"
                 : "Tap + in the header to add your first lead"}
             </p>
-            {(searchQuery || selectedStatus !== "all" || hasActiveFilters) && (
+            {(searchQuery || selectedStatus !== "all" || followUpFilter !== "all" || hasActiveFilters) && (
               <button
                 onClick={() => {
                   setSearchQuery("");
                   setSelectedStatus("all");
+                  setFollowUpFilter("all");
                   setFilters({
                     search: "",
                     status: "all",
@@ -278,7 +433,7 @@ export default function LeadsPage() {
                     sortBy: "date-desc",
                   });
                 }}
-                className="mt-3 text-[12px] text-blue-600 font-semibold hover:underline"
+                className="mt-3 text-[12px] text-blue-600 font-semibold hover:underline cursor-pointer"
               >
                 Clear all filters
               </button>
@@ -288,39 +443,22 @@ export default function LeadsPage() {
           <div>
             {filteredLeads.map((lead) => (
               <LeadCard
-                key={lead.phone}
+                key={lead._id || lead.phone}
                 lead={lead}
                 onEdit={handleEdit}
-                onStatusClick={handleStatusClick}
               />
             ))}
           </div>
         )}
       </main>
 
-      {/* 5. EXPANDABLE SIDEBAR DRAWER */}
-      <Sidebar
-        isOpen={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-        leads={leads}
-        selectedStatus={selectedStatus}
-        onSelectStatus={setSelectedStatus}
-      />
-
-      {/* 6. MODALS / DRAWERS */}
+      {/* 7. MODALS */}
       <LeadFormSheet
         isOpen={formSheetOpen}
         onClose={() => setFormSheetOpen(false)}
         leadToEdit={leadToEdit}
         onSubmit={handleFormSubmit}
         onDelete={handleDelete}
-      />
-
-      <QuickStatusMenu
-        isOpen={Boolean(quickStatusLead)}
-        lead={quickStatusLead}
-        onClose={() => setQuickStatusLead(null)}
-        onSelectStatus={handleQuickStatusChange}
       />
 
       <FilterSheet
@@ -330,6 +468,31 @@ export default function LeadsPage() {
         onFiltersChange={setFilters}
         assignees={uniqueAssignees}
       />
+
+      <ListManagerModal
+        isOpen={listManagerOpen}
+        onClose={() => setListManagerOpen(false)}
+        workspaceId={selectedWorkspaceId}
+        lists={lists}
+        selectedListId={selectedListId}
+        onSelectList={(id) => setSelectedListId(id)}
+      />
+    </>
+  );
+}
+
+export default function LeadsPage() {
+  return (
+    <PhoneFrame>
+      <Suspense
+        fallback={
+          <div className="flex-1 min-h-[400px] grid place-items-center bg-[#f7f8fa] text-xs text-slate-400">
+            Loading leads...
+          </div>
+        }
+      >
+        <LeadsContent />
+      </Suspense>
     </PhoneFrame>
   );
 }

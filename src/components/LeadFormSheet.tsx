@@ -1,11 +1,15 @@
+/* eslint-disable react-hooks/set-state-in-effect */
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Lead, LeadStatus } from "@/lib/types";
+import { Lead, LeadStatus, WorkspaceList, WorkspaceMember } from "@/lib/types";
 import { STATUS_LIST, STATUS_CONFIG } from "@/lib/statuses";
-import { isValidPhone, extractDigits } from "@/lib/phone";
+import { isValidPhone } from "@/lib/phone";
 import { X, Trash2, Calendar, Phone, User, Tag, Clock } from "lucide-react";
 import { toast } from "sonner";
+import { useQuery } from "@tanstack/react-query";
+import { getLists, getMembers } from "@/lib/api";
+import { useWorkspace } from "@/hooks/useWorkspace";
 
 interface LeadFormSheetProps {
   isOpen: boolean;
@@ -15,7 +19,7 @@ interface LeadFormSheetProps {
   onDelete?: (phone: string) => Promise<void>;
 }
 
-const DEFAULT_ASSIGNEES = ["abdu", "shajir", "shabbeba"];
+
 
 export function LeadFormSheet({
   isOpen,
@@ -25,13 +29,18 @@ export function LeadFormSheet({
   onDelete,
 }: LeadFormSheetProps) {
   const isEditing = Boolean(leadToEdit);
+  const { selectedWorkspaceId } = useWorkspace();
+  const { data: lists = [] as WorkspaceList[] } = useQuery({ queryKey: ["lists", selectedWorkspaceId], queryFn: () => getLists(selectedWorkspaceId), enabled: Boolean(selectedWorkspaceId) });
+  const { data: members = [] as WorkspaceMember[] } = useQuery({ queryKey: ["members", selectedWorkspaceId], queryFn: () => getMembers(selectedWorkspaceId), enabled: Boolean(selectedWorkspaceId) });
+  const [listId, setListId] = useState("");
+  const [leadType, setLeadType] = useState<"Hot" | "Warm" | "Cold">("Hot");
+  const [payment, setPayment] = useState<"Completed" | "Pending" | "Installment" | "None">("None");
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [age, setAge] = useState("");
-  const [status, setStatus] = useState<LeadStatus>("new lead");
+  const [status, setStatus] = useState<LeadStatus>("None");
   const [assigned, setAssigned] = useState("");
-  const [customAssigned, setCustomAssigned] = useState("");
   const [leadDate, setLeadDate] = useState("");
   const [nextFollowUp, setNextFollowUp] = useState("");
   const [notes, setNotes] = useState("");
@@ -43,17 +52,11 @@ export function LeadFormSheet({
       setName(leadToEdit.name || "");
       setPhone(leadToEdit.phone || "");
       setAge(leadToEdit.age || "");
-      setStatus(leadToEdit.status || "new lead");
-      if (!leadToEdit.assigned) {
-        setAssigned("");
-        setCustomAssigned("");
-      } else if (DEFAULT_ASSIGNEES.includes(leadToEdit.assigned)) {
-        setAssigned(leadToEdit.assigned);
-        setCustomAssigned("");
-      } else {
-        setAssigned("other");
-        setCustomAssigned(leadToEdit.assigned || "");
-      }
+      setStatus(leadToEdit.status || "None");
+      setAssigned(leadToEdit.assignedUserId || "");
+      setListId(leadToEdit.listId || "");
+      setLeadType(leadToEdit.leadType || "Hot");
+      setPayment(leadToEdit.payment || "None");
       setLeadDate(leadToEdit.leadDate || new Date().toISOString().split("T")[0]);
       setNextFollowUp(leadToEdit.nextFollowUp || "");
       setNotes(leadToEdit.notes || "");
@@ -62,15 +65,17 @@ export function LeadFormSheet({
       setName("");
       setPhone("");
       setAge("");
-      setStatus("new lead");
+      setStatus("None");
       setAssigned("");
-      setCustomAssigned("");
+      setListId(lists[0]?._id || "");
+      setLeadType("Hot");
+      setPayment("None");
       setLeadDate(new Date().toISOString().split("T")[0]);
       setNextFollowUp("");
       setNotes("");
     }
     setShowDeleteConfirm(false);
-  }, [leadToEdit, isOpen]);
+  }, [leadToEdit, isOpen, lists]);
 
   if (!isOpen) return null;
 
@@ -87,7 +92,7 @@ export function LeadFormSheet({
       return;
     }
 
-    const finalAssigned = assigned === "other" ? customAssigned.trim() : assigned;
+
 
     setIsSubmitting(true);
     try {
@@ -98,12 +103,15 @@ export function LeadFormSheet({
           phoneNum: phone.trim(),
           age: age.trim() || undefined,
           status,
-          assigned: finalAssigned || "",
+          assignedUserId: assigned || undefined,
+          listId,
+          leadType,
+          payment,
           leadDate: leadDate || new Date().toISOString().split("T")[0],
           nextFollowUp: nextFollowUp || undefined,
           notes: notes.trim() || undefined,
         },
-        leadToEdit?.phone
+        leadToEdit?._id || leadToEdit?.phone
       );
       onClose();
     } catch {
@@ -117,7 +125,7 @@ export function LeadFormSheet({
     if (!leadToEdit || !onDelete) return;
     setIsSubmitting(true);
     try {
-      await onDelete(leadToEdit.phone);
+      await onDelete(leadToEdit._id || leadToEdit.phone);
       onClose();
     } catch {
       // Handled
@@ -176,7 +184,7 @@ export function LeadFormSheet({
           <div>
             <label className="block text-[11px] font-[650] text-[#3b4352] uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
               <User className="w-3.5 h-3.5 text-blue-600" />
-              Lead Name
+              Lead Name <span className="text-[#8e97a5] font-normal lowercase">(optional)</span>
             </label>
             <input
               type="text"
@@ -227,30 +235,42 @@ export function LeadFormSheet({
               Assigned To <span className="text-[#8e97a5] font-normal lowercase">(optional)</span>
             </label>
             <div className="flex gap-2">
-              <select
-                value={assigned}
-                onChange={(e) => setAssigned(e.target.value)}
-                className="flex-1 px-3 py-2.5 bg-[#f8fafc] border border-[#e2e8f0] rounded-[12px] text-[13px] font-medium text-[#172033] focus:bg-white focus:border-blue-500 outline-none transition cursor-pointer"
-              >
-                <option value="">Unassigned (None)</option>
-                {DEFAULT_ASSIGNEES.map((a) => (
-                  <option key={a} value={a}>
-                    {a}
-                  </option>
-                ))}
-                <option value="other">Other / Custom</option>
+              <select value={assigned} onChange={(e) => setAssigned(e.target.value)} className="w-full px-3 py-2.5 bg-[#f8fafc] border border-[#e2e8f0] rounded-[12px] text-[13px] font-medium text-[#172033]">
+                <option value="">Unassigned</option>{members.map((m) => <option key={m._id} value={m._id}>{m.name} · {m.email}</option>)}
               </select>
-              {assigned === "other" && (
-                <input
-                  type="text"
-                  value={customAssigned}
-                  onChange={(e) => setCustomAssigned(e.target.value)}
-                  placeholder="Enter name (optional)"
-                  className="flex-1 px-3 py-2.5 bg-[#f8fafc] border border-[#e2e8f0] rounded-[12px] text-[13px] text-[#172033] focus:bg-white focus:border-blue-500 outline-none transition"
-                />
-              )}
             </div>
           </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-[11px] font-semibold text-[#3b4352]">
+              List
+              <select
+                value={listId}
+                onChange={(e) => setListId(e.target.value)}
+                className="mt-1 w-full rounded-xl border bg-[#f8fafc] p-2.5 text-xs font-semibold text-[#172033]"
+              >
+                <option value="">Default (General)</option>
+                {lists.map((l) => (
+                  <option key={l._id} value={l._id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-[11px] font-semibold text-[#3b4352]">
+              Lead Type
+              <select
+                value={leadType}
+                onChange={(e) => setLeadType(e.target.value as Lead["leadType"])}
+                className="mt-1 w-full rounded-xl border bg-[#f8fafc] p-2.5 text-xs font-semibold text-[#172033]"
+              >
+                {["Hot", "Warm", "Cold"].map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label className="block text-[11px] font-semibold text-[#3b4352]">Payment<select value={payment} onChange={(e) => setPayment(e.target.value as Lead["payment"])} className="mt-1 w-full rounded-xl border bg-[#f8fafc] p-2.5 text-xs">{["None","Completed","Pending","Installment"].map((v) => <option key={v}>{v}</option>)}</select></label>
 
           {/* Dates: Lead Date & Next Follow-up */}
           <div className="grid grid-cols-2 gap-3">
@@ -281,6 +301,28 @@ export function LeadFormSheet({
             </div>
           </div>
 
+          {isEditing && (leadToEdit?.followUpHistory?.length || 0) > 0 && (
+            <section className="space-y-2 border-t border-[#edf0f4] pt-3">
+              <h3 className="text-[11px] font-bold uppercase tracking-wide text-[#3b4352]">Follow-up history</h3>
+              <ol className="space-y-2">
+                {[...(leadToEdit?.followUpHistory || [])].sort((a,b)=>a.scheduledDate.localeCompare(b.scheduledDate)).map((item)=>(
+                  <li key={item._id} className="border-l-2 border-blue-200 pl-3 text-[11px]">
+                    <div className="flex items-center justify-between"><b>{new Date(item.scheduledDate).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"})}</b><span className="rounded-full bg-slate-100 px-2 py-0.5">{item.status}</span></div>
+                    {item.notes && <p className="mt-1 text-slate-500">{item.notes}</p>}
+                    {item.completedAt && <p className="text-slate-400">Completed {new Date(item.completedAt).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"})}</p>}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+
+          {isEditing && (leadToEdit?.assignmentHistory?.length || 0) > 0 && (
+            <section className="space-y-2 border-t border-[#edf0f4] pt-3">
+              <h3 className="text-[11px] font-bold uppercase tracking-wide text-[#3b4352]">Assignment history</h3>
+              <ol className="space-y-2">{[...(leadToEdit?.assignmentHistory || [])].sort((a,b)=>a.changedAt.localeCompare(b.changedAt)).map((event,i)=><li key={`${event.changedAt}-${i}`} className="border-l-2 border-violet-200 pl-3 text-[11px]"><b>{event.previousUser?.name || "Unassigned"} → {event.newUser?.name || "Unassigned"}</b><p className="text-slate-500">Changed by {event.changedBy?.name || "Team member"} · {new Date(event.changedAt).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"})}</p></li>)}</ol>
+            </section>
+          )}
+
           {/* Notes */}
           <div>
             <label className="block text-[11px] font-[650] text-[#3b4352] uppercase tracking-wider mb-1.5">
@@ -301,7 +343,7 @@ export function LeadFormSheet({
               {showDeleteConfirm ? (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-[12px] space-y-2">
                   <p className="text-[12px] text-red-800 font-semibold text-center">
-                    Delete lead {leadToEdit?.phone}? This removes it from Google Sheets.
+                    Delete lead {leadToEdit?.phone}? This permanently removes the lead.
                   </p>
                   <div className="flex gap-2">
                     <button

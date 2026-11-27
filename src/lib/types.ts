@@ -1,38 +1,12 @@
-export type LeadStatus =
-  | "new lead"
-  | "Interested"
-  | "call later"
-  | "deciding"
-  | "not responded"
-  | "Not interested";
-
-export interface Lead {
-  leadDate: string;        // "Date" in sheet (yyyy-MM-dd)
-  phoneNum?: string;       // "Phone num" in sheet (mirrors phone)
-  phone: string;           // "Phone" in sheet (primary key, e.g. "96453 52961")
-  name: string;            // "Name"
-  age?: string;            // "Age" (free text, e.g. "49", "40+")
-  assigned: string;        // "Assigned" (e.g. "abdu", "shajir")
-  status: LeadStatus;      // "status"
-  nextFollowUp?: string;   // "next followup" (yyyy-MM-dd)
-  notes?: string;          // "Comments/Notes"
-  _tab?: string;           // originating sheet tab
-}
-
-export interface ApiResponse<T = any> {
-  status: "success" | "error";
-  message?: string;
-  count?: number;
-  data?: T;
-  table?: string;
-}
-
+export type LeadStatus = "Interested" | "Not Interested" | "Callback" | "Not Attended" | "None";
+export type LeadType = "Hot" | "Warm" | "Cold";
+export type PaymentStatus = "Completed" | "Pending" | "Installment" | "None";
+export interface FollowUp { _id: string; scheduledDate: string; status: "Pending" | "Completed" | "Missed" | "Rescheduled"; notes: string; completedAt?: string; createdAt: string }
+export interface AssignmentEvent { previousUser: { name: string } | null; newUser: { name: string } | null; changedBy: { name: string }; changedAt: string }
+export interface Lead { _id?: string; leadDate: string; phoneNum?: string; phone: string; name: string; age?: string; assigned: string; assignedUserId?: string; status: LeadStatus; leadType: LeadType; payment: PaymentStatus; listId: string; listName?: string; nextFollowUp?: string; followUpHistory?: FollowUp[]; assignmentHistory?: AssignmentEvent[]; notes?: string }
+export interface ApiResponse<T = unknown> { status?: "success" | "error"; message?: string; error?: string; count?: number; data?: T; table?: string }
 export type SortOption = "date-desc" | "date-asc" | "followup-asc" | "name-asc";
-
-export interface FilterOptions {
-  search: string;
-  status: LeadStatus | "all";
-  assigned: string | "all";
-  hasFollowUpOnly: boolean;
-  sortBy: SortOption;
-}
+export interface FilterOptions { search: string; status: LeadStatus | "all"; assigned: string | "all"; hasFollowUpOnly: boolean; sortBy: SortOption }
+export interface Workspace { _id: string; name: string; owner: string }
+export interface WorkspaceList { _id: string; name: string; leadCount: number }
+export interface WorkspaceMember { _id: string; name: string; email?: string; role: string }

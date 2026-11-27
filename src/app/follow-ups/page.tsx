@@ -1,12 +1,12 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { PhoneFrame } from "@/components/PhoneFrame";
 import { AppHeader } from "@/components/AppHeader";
 import { LeadCard } from "@/components/LeadCard";
 import { LeadFormSheet } from "@/components/LeadFormSheet";
 import { QuickStatusMenu } from "@/components/QuickStatusMenu";
-import { Sidebar } from "@/components/Sidebar";
+
 import {
   useLeads,
   useCreateLead,
@@ -17,6 +17,9 @@ import {
 import { Lead } from "@/lib/types";
 import { isFollowUpStatus } from "@/lib/statuses";
 import { Clock, AlertTriangle, CalendarCheck, Calendar } from "lucide-react";
+import { markFollowUp } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 
 export default function FollowUpsPage() {
   const { data: leads = [], isLoading, refetch, isFetching } = useLeads();
@@ -26,15 +29,16 @@ export default function FollowUpsPage() {
   const quickStatusMutation = useQuickUpdateStatus();
   const deleteMutation = useDeleteLead();
 
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+
   const [formSheetOpen, setFormSheetOpen] = useState(false);
   const [leadToEdit, setLeadToEdit] = useState<Lead | null>(null);
   const [quickStatusLead, setQuickStatusLead] = useState<Lead | null>(null);
-  const [activeTab, setActiveTab] = useState<"overdue" | "today" | "upcoming" | "all">("all");
+  const [activeTab, setActiveTab] = useState<"overdue" | "today" | "upcoming" | "all">("today");
+  const [assignedFilter, setAssignedFilter] = useState("all");
+  const queryClient = useQueryClient();
   const [todayStr, setTodayStr] = useState("");
-
-  React.useEffect(() => {
-    setTodayStr(new Date().toISOString().split("T")[0]);
+  useEffect(() => {
+    setTodayStr(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()));
   }, []);
 
   // Partition follow-ups
@@ -50,7 +54,7 @@ export default function FollowUpsPage() {
 
     leads.forEach((l) => {
       // Exclude closed leads
-      if (l.status === "Interested" || l.status === "Not interested") return;
+      if (l.status === "Interested" || l.status === "Not Interested") return;
 
       const hasDate = Boolean(l.nextFollowUp && l.nextFollowUp.trim().length > 0);
 
@@ -85,12 +89,20 @@ export default function FollowUpsPage() {
       ...categorized.unscheduled,
     ];
   }, [categorized, activeTab]);
+  const filteredLeads = displayedLeads.filter((l) => assignedFilter === "all" || l.assignedUserId === assignedFilter);
+  async function updateFollowUp(lead: Lead, action: "complete" | "miss" | "reschedule") {
+    const current = lead.followUpHistory?.filter((f) => f.status === "Pending").sort((a,b) => a.scheduledDate.localeCompare(b.scheduledDate))[0];
+    if (!current || !lead._id) return;
+    let scheduledDate: string | undefined;
+    if (action === "reschedule") { const enteredDate = prompt("New follow-up date (YYYY-MM-DD)"); if (!enteredDate) return; scheduledDate = enteredDate; }
+    try { await markFollowUp(lead._id, action, current._id, scheduledDate); await queryClient.invalidateQueries({ queryKey: ["leads"] }); toast.success(action === "complete" ? "Follow-up completed" : action === "miss" ? "Follow-up marked missed" : "Follow-up rescheduled"); } catch (e) { toast.error(e instanceof Error ? e.message : "Update failed"); }
+  }
 
   return (
     <PhoneFrame>
       <AppHeader
-        title="Follow-ups"
-        subtitle="Manage upcoming calls & inquiries"
+        title="Today's Follow-ups"
+        subtitle="Scheduled for today in Asia/Kolkata"
         leads={leads}
         isLoading={isFetching}
         onRefresh={() => refetch()}
@@ -98,7 +110,7 @@ export default function FollowUpsPage() {
           setLeadToEdit(null);
           setFormSheetOpen(true);
         }}
-        onOpenSidebar={() => setSidebarOpen(true)}
+
         showSummary={false}
       />
 
@@ -154,11 +166,12 @@ export default function FollowUpsPage() {
         </button>
       </div>
 
+      <div className="flex items-center gap-2 border-b bg-white px-3 py-2"><span className="text-xs text-slate-500">Assigned user</span><select value={assignedFilter} onChange={(e)=>setAssignedFilter(e.target.value)} className="rounded-lg border bg-white px-2 py-1.5 text-xs"><option value="all">Everyone</option>{Array.from(new Map(leads.filter(l=>l.assignedUserId).map(l=>[l.assignedUserId,l.assigned])).entries()).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></div>
       {/* LIST */}
       <main className="flex-1 overflow-y-auto px-[12px] pt-[7px] pb-6 pb-safe smooth-scroll">
         {isLoading && leads.length === 0 ? (
           <div className="p-4 text-center text-[#7d8593] text-xs">Loading follow-ups...</div>
-        ) : displayedLeads.length === 0 ? (
+        ) : filteredLeads.length === 0 ? (
           <div className="text-center py-16 px-4">
             <CalendarCheck className="w-12 h-12 text-[#9aa2af] mx-auto mb-2 stroke-[1.5]" />
             <p className="text-[14px] font-[650] text-[#4b5565]">No pending follow-ups</p>
@@ -167,9 +180,9 @@ export default function FollowUpsPage() {
             </p>
           </div>
         ) : (
-          displayedLeads.map((lead) => (
+          filteredLeads.map((lead) => (
+            <div key={lead._id || lead.phone} className="mb-2 rounded-2xl">
             <LeadCard
-              key={lead.phone}
               lead={lead}
               onEdit={(l) => {
                 setLeadToEdit(l);
@@ -177,16 +190,13 @@ export default function FollowUpsPage() {
               }}
               onStatusClick={(l) => setQuickStatusLead(l)}
             />
+            {lead.nextFollowUp && <div className="-mt-1 flex justify-end gap-2 rounded-b-xl bg-white px-3 pb-3"><button onClick={()=>updateFollowUp(lead,"complete")} className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700">Complete</button><button onClick={()=>updateFollowUp(lead,"miss")} className="rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] font-semibold text-red-700">Missed</button><button onClick={()=>updateFollowUp(lead,"reschedule")} className="rounded-lg bg-blue-50 px-2.5 py-1.5 text-[11px] font-semibold text-blue-700">Reschedule</button></div>}
+            </div>
           ))
         )}
       </main>
 
-      {/* SIDEBAR DRAWER */}
-      <Sidebar
-        isOpen={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-        leads={leads}
-      />
+
 
       <LeadFormSheet
         isOpen={formSheetOpen}
@@ -194,7 +204,7 @@ export default function FollowUpsPage() {
         leadToEdit={leadToEdit}
         onSubmit={async (data, orig) => {
           if (orig) {
-            await updateMutation.mutateAsync({ phone: orig, updatedFields: data });
+            await updateMutation.mutateAsync({ id: orig, updatedFields: data });
           } else {
             await createMutation.mutateAsync(data);
           }
@@ -209,7 +219,7 @@ export default function FollowUpsPage() {
         lead={quickStatusLead}
         onClose={() => setQuickStatusLead(null)}
         onSelectStatus={(lead, newStatus) => {
-          quickStatusMutation.mutate({ phone: lead.phone, newStatus });
+          quickStatusMutation.mutate({ id: lead._id || "", newStatus });
         }}
       />
     </PhoneFrame>
